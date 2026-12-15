@@ -11,7 +11,7 @@
 //   GET /version         deployn tarkistus
 // Tuntemattomat polut → 404 (ei välimuistiin). Välimuisti: wrangler.toml [cache] + Cache-Control.
 
-const VERSION = 'v12.4-2026-10-15';
+const VERSION = 'v13.0-2026-12-15-kaytanto';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -31,10 +31,51 @@ const HYD_ENT = new Set(['Paikka', 'Vedenkorkeus', 'Virtaama', 'LampoPintavesi',
 const VESIRAJA_BASE = 'https://api.ymparisto.fi/vesiraja';
 const FALLBACK_MEDIAN = 58.0; // vain jos viikkomediaania ei saada
 
+// ── Käyttökäytäntö (ACI-Geno tieto/PROXYKAYTANTO.md), 15.12.2026 ──
+// Origin rajattu (ilman Originia: työtila, Actions sallitaan), IP-raja READ_LIMIT 30 / 60 s, vain GET, /health.
+// Olemassa olevat katot (ERA5 ≤ 400 vrk, SYKE-entiteetit) ja välimuisti ennallaan.
+const ALLOWED_ORIGINS_DEFAULT = 'https://aethercontinuity.org,https://www.aethercontinuity.org,https://aethercontinuity.github.io';
+
+export function corsFor(request, env) {
+  const h = { 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', Vary: 'Origin' };
+  const origin = request.headers.get('Origin');
+  if (!origin) return h;
+  const sallitut = (env.ALLOWED_ORIGINS || ALLOWED_ORIGINS_DEFAULT).split(',').map((x) => x.trim()).filter(Boolean);
+  if (!sallitut.includes(origin)) return null;
+  h['Access-Control-Allow-Origin'] = origin;
+  return h;
+}
+
+function kayttoon(res, cors) {
+  const h = new Headers(res.headers);
+  h.delete('Access-Control-Allow-Origin');
+  h.delete('X-Upstream-URL');
+  for (const [k, v] of Object.entries(cors)) h.set(k, v);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
+
 export default {
   async fetch(request, env) {
-    if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
-    if (request.method !== 'GET') return json({ error: 'GET only' }, 405, 0);
+    const cors = corsFor(request, env);
+    if (cors === null) return new Response(JSON.stringify({ error: 'origin not allowed' }), { status: 403, headers: { 'Content-Type': 'application/json', Vary: 'Origin' } });
+    if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
+    if (request.method !== 'GET') return kayttoon(json({ error: 'GET only' }, 405, 0), cors);
+    if (new URL(request.url).pathname === '/health')
+      return kayttoon(json({ name: 'aci-nve-proxy', version: VERSION, rajoitin: !!env.READ_LIMIT, avain: !!env.NVE_API_KEY }, 200, 0), cors);
+    if (env.READ_LIMIT) {
+      const { success } = await env.READ_LIMIT.limit({ key: request.headers.get('cf-connecting-ip') || 'tuntematon' });
+      if (!success) {
+        const r = kayttoon(json({ error: 'liikaa pyyntöjä', retry_after_s: 60 }, 429, 0), cors);
+        r.headers.set('Retry-After', '60');
+        return r;
+      }
+    }
+    return kayttoon(await kasittele(request, env), cors);
+  },
+};
+
+async function kasittele(request, env) {
+  {
 
     const u = new URL(request.url);
     const p = u.pathname.replace(/\/+$/, '') || '/';
@@ -52,8 +93,8 @@ export default {
     } catch (err) {
       return json({ error: err.message }, 500, 0);
     }
-  },
-};
+  }
+}
 
 // ─── apu ─────────────────────────────────────────────────────────────
 function json(obj, status = 200, ttl = 0) {

@@ -35,3 +35,9 @@ Workers Cache (`wrangler.toml`: `[cache]` `enabled = true`), ei Cache
 API:a (`caches.default`) — se ei toimi workers.dev-osoitteissa. TTL 6 h
 `Cache-Control`-otsikolla. NVE julkaisee viikoittain, joten sama vastaus
 kelpaa useille dashboard-latauksille ilman uutta ylävirtakutsua.
+
+## Käyttökäytäntö (15.12.2026, v13.0)
+
+ACI-Geno `tieto/PROXYKAYTANTO.md`: selaimen Origin rajattu ACI:n sivuihin (pyynnöt ilman Originia sallitaan),
+IP-raja 30 / 60 s (`READ_LIMIT`), vain GET, `/health` (versio, rajoitin, onko avain asetettu). Olemassa olevat katot ja
+välimuisti ennallaan. `X-Upstream-URL`-otsake poistettu vastauksista. Testi: `node test/kaytanto.test.mjs`.
