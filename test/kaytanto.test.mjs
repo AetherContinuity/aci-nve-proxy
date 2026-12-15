@@ -1,0 +1,14 @@
+import worker from '../worker.js';
+let ylavirta = 0;
+globalThis.fetch = async () => { ylavirta++; return new Response('[]', { status: 200 }); };
+const env = {};
+const req = (p, h = {}, m = 'GET') => worker.fetch(new Request('https://p' + p, { method: m, headers: h }), env);
+const ok = (c, v) => { if (!c) throw new Error(v); };
+let r = await req('/version'); ok(r.status === 200 && r.headers.get('Access-Control-Allow-Origin') === null, 'ilman Originia');
+const n = ylavirta; r = await req('/', { Origin: 'https://evil.example' }); ok(r.status === 403 && ylavirta === n, 'vieras 403');
+r = await req('/version', { Origin: 'https://aethercontinuity.github.io' }); ok(r.headers.get('Access-Control-Allow-Origin') === 'https://aethercontinuity.github.io', 'kaiku');
+r = await req('/version', {}, 'POST'); ok(r.status === 405, 'POST');
+const h = await (await req('/health')).json(); ok(h.rajoitin === false && h.avain === false && h.version.startsWith('v13'), 'health');
+r = await worker.fetch(new Request('https://p/'), { READ_LIMIT: { limit: async () => ({ success: false }) } }); ok(r.status === 429, 'raja');
+r = await req('/era5/hourly?lat=62.9&lng=27.7&start=2020-01-01&end=2022-01-01'); ok(r.status === 400, 'era5 katto ennallaan');
+console.log('kaytanto.test ok');
